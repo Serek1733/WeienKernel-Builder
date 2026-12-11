@@ -1,5 +1,5 @@
 name: WeienKernel Smart Build Workflow
-
+ 
 on:
   workflow_dispatch:
     inputs:
@@ -8,19 +8,19 @@ on:
         required: true
         type: boolean
         default: false
-
+ 
       t6xmain:
         description: "构建PYS110内核(SuSFS分支) Compile-pys110-kernel(susfs branch)"
         required: true
         type: boolean
         default: false
-
+ 
       t6x:
         description: "构建PYS110内核(普通分支) Compile-pys110-kernel(normal branch)"
         required: true
         type: boolean
         default: false
-
+ 
 jobs:
   BuildKernel:
     env:
@@ -33,12 +33,12 @@ jobs:
       checks: read
     steps:
       - uses: actions/checkout@v7
-
+ 
       - name: Setup SWAP
         uses: pierotofy/set-swap-space@master
         with:
           swap-size-gb: 16
-
+ 
       - name: Before Compile's Check
         run: |
           echo "Start choose check"
@@ -52,7 +52,7 @@ jobs:
             echo "You can't selection more than one's on top area"
             exit 1
           fi
-
+ 
       - name: Install build dep
         run: |
           sudo apt update
@@ -64,29 +64,29 @@ jobs:
             dwarves \
             gcc-aarch64-linux-gnu \
             linux-tools-common
-
+ 
       - name: Clone Kernel Source
         run: |
           if [[ "${{ inputs.gauguin }}" == "true" ]]; then
             git clone https://github.com/TheWeienKernelProject/android_WeienKernel_xiaomi_gauguin.git gauguin --depth=1 -b 'lineage-24.0-new!'
           fi
-
+ 
           if [[ "${{ inputs.t6xmain }}" == "true" ]]; then
             # git clone https://github.com/liuweien339-sys/android_kernel_oneplus_mt6878.git --depth=1 -b oneplus/mt6878_b_16.0_turbo_6x mt6878
             git clone https://github.com/liuweien339-sys/android_kernel_oneplus_mt6878.git --depth=1 -b backport mt6878
             git clone https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_mt6878 --depth=1 -b oneplus/mt6878_b_16.0_turbo_6x modules
           fi
-
+ 
           if [[ "${{ inputs.t6x }}" == "true" ]]; then
             git clone https://github.com/TheWeienKernelProject/android_WeienKernel_oneplus_mt6878.git --depth=1 -b oneplus/mt6878_b_16.0_turbo_6x mt6878
             git clone https://github.com/TheWeienKernelProject/android_WeienKernel_modules_and_devicetree_oneplus_mt6878 --depth=1 -b oneplus/mt6878_b_16.0_turbo_6x modules
           fi
-
+ 
           if [[ "${{ inputs.gauguin }}" != "true" ]]; then
             cp -r $WS/modules/vendor $WS/
             cp -r $WS/modules/kernel $WS/
           fi
-
+ 
       - name: Download Clang Toolchain
         run: |
           if [[ "${{ inputs.gauguin }}" == "true" ]]; then
@@ -98,7 +98,7 @@ jobs:
             mkdir -p toolchains/clang-r487747c
             tar -xf "clang-r487747c.tar.gz" -C "toolchains/clang-r487747c"
           fi
-
+ 
       - name: Include goodies
         run: |
           if [[ "${{ inputs.gauguin }}" == "true" ]]; then
@@ -112,7 +112,7 @@ jobs:
           if [[ "${{ inputs.gauguin }}" == "true" ]]; then
             sed -i '171s/error/warning/g' drivers/kernelsu/Kbuild
             sed -i '82s/-dirty//g' drivers/kernelsu/Kbuild
-
+ 
             echo "========="
             echo "注意!!!"
             echo "WeienKernel已暂时放弃对gauguin的完全维护 所以此处的susfs补丁出现失败的情况很正常"
@@ -121,11 +121,87 @@ jobs:
             echo "Workflow将会在10秒后继续"
             echo "========="
             sleep 10
-
-            curl -Lo susfs.patch https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/refs/heads/mainline/Patches/Patch/susfs_patch_to_5.4.patch || true
+ 
+            curl -Lo susfs.patch https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/refs/heads/mainline/Patches/Patch/susfs_patch_to_4.19.patch || true
             curl -Lo inline.sh https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/refs/heads/mainline/Patches/susfs_inline_hook_patches.sh || true
             patch -p1 < susfs.patch || true
             bash inline.sh || true
+            # The 4.19 susfs patch still rejects a few hunks on this tree; re-apply them by hand (idempotent)
+            cat > $WS/fix_susfs.py <<'PYEOF'
+          #!/usr/bin/env python3
+          """Re-apply the susfs_patch_to_4.19.patch hunks that are rejected on this tree (run from the kernel root)."""
+          import sys
+ 
+          def rd(p):  return open(p, encoding='utf-8', errors='surrogateescape').read()
+          def wr(p, s): open(p, 'w', encoding='utf-8', errors='surrogateescape').write(s)
+ 
+          def insert_after(path, anchor, block, marker):
+              s = rd(path)
+              if marker in s:
+                  return
+              i = s.find(anchor)
+              if i < 0:
+                  sys.exit("fix_susfs: anchor %r not found in %s" % (anchor, path))
+              j = s.find("\n", i) + 1
+              wr(path, s[:j] + block + s[j:])
+ 
+          def replace_once(path, old, new, marker):
+              s = rd(path)
+              if marker in s:
+                  return
+              if s.count(old) != 1:
+                  sys.exit("fix_susfs: %r found %d times in %s" % (old, s.count(old), path))
+              wr(path, s.replace(old, new))
+ 
+          INC = "#ifdef CONFIG_KSU_SUSFS\n#include <linux/susfs_def.h>\n#endif\n"
+          MNT = ("#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n"
+                 "extern bool susfs_is_current_ksu_domain(void);\n"
+                 "extern struct static_key_true susfs_is_sdcard_android_data_not_decrypted;\n"
+                 "#endif\n")
+ 
+          # fs/super.c: header + externs
+          insert_after("fs/super.c", '#include "internal.h"', INC + MNT,
+                       "susfs_is_sdcard_android_data_not_decrypted;")
+ 
+          # fs/namespace.c: header + externs + CL_COPY_MNT_NS
+          insert_after("fs/namespace.c", '#include "internal.h"',
+                       INC + MNT + "#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n#define CL_COPY_MNT_NS BIT(25) /* used by copy_mnt_ns() */\n#endif\n",
+                       "define CL_COPY_MNT_NS")
+ 
+          # fs/namespace.c: ksu mounts get a fake vfsmnt (vfs_create_mount() on this tree)
+          replace_once("fs/namespace.c",
+              '\tmnt = alloc_vfsmnt(fc->source ?: "none");\n\tif (!mnt)\n\t\treturn ERR_PTR(-ENOMEM);\n',
+              '#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n'
+              '\tif (static_branch_unlikely(&susfs_is_sdcard_android_data_not_decrypted)) {\n'
+              '\t\tif (susfs_is_current_ksu_domain()) {\n'
+              '\t\t\tmnt = susfs_alloc_non_unshare_ksu_vfsmnt(fc->source ?: "none");\n'
+              '\t\t\tgoto bypass_orig_flow;\n'
+              '\t\t}\n'
+              '\t}\n'
+              '#endif\n'
+              '\tmnt = alloc_vfsmnt(fc->source ?: "none");\n'
+              '#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n'
+              'bypass_orig_flow:\n'
+              '#endif\n'
+              '\tif (!mnt)\n\t\treturn ERR_PTR(-ENOMEM);\n',
+              "susfs_alloc_non_unshare_ksu_vfsmnt(fc->source")
+ 
+          # fs/proc/task_mmu.c: pagemap_read() SUS_MAP hook
+          replace_once("fs/proc/task_mmu.c",
+              '\t\tret = walk_page_range(start_vaddr, end, &pagemap_walk);\n',
+              '#ifdef CONFIG_KSU_SUSFS_SUS_MAP\n'
+              '\t\tvma = find_vma(mm, start_vaddr);\n'
+              '\t\tif (vma && vma->vm_file && SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file)))\n'
+              '\t\t\tgoto bypass_orig_flow;\n'
+              '#endif\n'
+              '\t\tret = walk_page_range(start_vaddr, end, &pagemap_walk);\n'
+              '#ifdef CONFIG_KSU_SUSFS_SUS_MAP\n'
+              'bypass_orig_flow:\n'
+              '#endif\n',
+              "SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file)))\n\t\t\tgoto bypass_orig_flow")
+          print("susfs fixups applied")
+          PYEOF
+            python3 $WS/fix_susfs.py
             cd $WS/
             git clone https://github.com/Sakion-Team/Re-Kernel/ -b main --depth=1
             git clone https://github.com/maxsteeel/nomount/ -b master --depth=1
@@ -140,7 +216,7 @@ jobs:
             cd $WS/mt6878
             curl -Lo ds.patch https://raw.githubusercontent.com/ravindu644/Droidspaces-OSS/refs/heads/main/Documentation/resources/kernel-patches/GKI/below-kernel-6.12/001.GKI-below-6.12-fix_sysvipc_kabi_6_7_8.patch
             patch -p1 < ds.patch || true
-
+ 
             cd $WS
             git clone https://github.com/maxsteeel/nomount/ -b master --depth=1
             mkdir -p $WS/mt6878/fs/nomount
@@ -148,7 +224,7 @@ jobs:
             cd $WS/mt6878/
             bash $WS/nomount/kernel/setup.sh || true
           fi
-
+ 
           if [[ "${{ inputs.t6xmain }}" == "true" ]]; then
             cd $WS
             git clone https://gitlab.com/simonpunk/susfs4ksu.git -b gki-android14-6.1 --depth=1 susfs
@@ -163,7 +239,7 @@ jobs:
             sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' security/Kconfig
             wget -O- https://github.com/vc-teahouse/Baseband-guard/raw/main/setup.sh | bash
           fi
-
+ 
       - name: Build Kernel
         run: |
           if [[ "${{ inputs.gauguin }}" == "true" ]]; then
@@ -178,7 +254,7 @@ jobs:
           export CROSS_COMPILE=aarch64-linux-gnu-
           export KBUILD_BUILD_USER="twkp"
           export KBUILD_BUILD_HOST="liuweien339-sys"
-
+ 
           if [[ "${{ inputs.gauguin }}" == "true" ]]; then
             cd $WS/gauguin
             # Newer clang treats `return;` in a non-void function as a hard error (-Wreturn-mismatch).
@@ -194,11 +270,11 @@ jobs:
             cd $WS/mt6878
             make device_build_defconfig addon.config
           fi
-
+ 
           make -j$(nproc) Image 2>&1 | tee $WS/build.log
           # `tee` hides make's exit code; fail the step if the build failed
           test ${PIPESTATUS[0]} -eq 0
-
+ 
       - name: Make AnyKernel3
         run: |
           ZIP_NAME="BuildSummary"
@@ -211,7 +287,7 @@ jobs:
           cp build.log ak3/
           cd ak3
           zip -r9 ../"${ZIP_NAME}.zip" * -x .git
-
+ 
       - name: Upload Kernel Summary
         uses: actions/upload-artifact@v7
         with:
@@ -220,3 +296,4 @@ jobs:
             ak3/*
           if-no-files-found: error
           compression-level: 7
+ 
