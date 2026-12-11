@@ -211,6 +211,10 @@ jobs:
             cp $WS/nomount/kernel/src/* $WS/gauguin/fs/nomount
             cd $WS/gauguin/
             bash $WS/Re-Kernel/Integrate/patches.sh || true
+            # Re-Kernel's binder patch uses TF_UPDATE_TXN, which this 4.19 uapi header lacks
+            if ! grep -q TF_UPDATE_TXN include/uapi/linux/android/binder.h; then
+              sed -i 's|^\tTF_CLEAR_BUF\t= 0x20,.*|&\n\tTF_UPDATE_TXN\t= 0x40,\t/* update the outdated pending async txn */|' include/uapi/linux/android/binder.h
+            fi
             bash $WS/nomount/kernel/setup.sh || true
           else
             cd $WS/mt6878
