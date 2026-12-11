@@ -182,6 +182,11 @@ jobs:
           if [[ "${{ inputs.gauguin }}" == "true" ]]; then
             cd $WS/gauguin
             make vendor/lito-perf_defconfig vendor/xiaomi/gauguin.config vendor/addon.config
+            # addon.config turns on VIRTUALIZATION/KVM, which pulls <linux/kvm_host.h> into
+            # asm-offsets.c and breaks on this tree's mmu_notifier.h (missing enum mmu_notifier_event).
+            # Turn KVM off for gauguin.
+            scripts/config --file .config -d VIRTUALIZATION -d KVM
+            make olddefconfig
           else
             cd $WS/mt6878
             make device_build_defconfig addon.config
