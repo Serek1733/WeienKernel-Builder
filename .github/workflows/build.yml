@@ -266,6 +266,13 @@ jobs:
             # relative to the .c file's own directory. Newer clang no longer resolves those, so make every
             # kbuild directory search itself for "quoted" includes (-iquote does not affect <...> includes).
             printf '\nccflags-y += -iquote $(srctree)/$(src)\n' >> scripts/Makefile.lib
+            # Fix: net/core/skmsg.c "implicit declaration of function 'sk_psock_from_strp'".
+            # This 4.19 backport uses the static helper before it is defined, and addon.config enables
+            # CONFIG_BPF_STREAM_PARSER, which compiles that code. Add a forward declaration after the includes.
+            if ! grep -q 'static struct sk_psock \*sk_psock_from_strp(struct strparser \*strp);' net/core/skmsg.c; then
+              last=$(grep -n '^#include' net/core/skmsg.c | tail -1 | cut -d: -f1)
+              sed -i "${last}a #if IS_ENABLED(CONFIG_BPF_STREAM_PARSER)\nstatic struct sk_psock *sk_psock_from_strp(struct strparser *strp);\n#endif" net/core/skmsg.c
+            fi
             # Newer clang treats `return;` in a non-void function as a hard error (-Wreturn-mismatch).
             # fs/proc/task_mmu.c show_smap() has one (most likely from a patch), so make it `return 0;`.
             sed -i '/^static int show_smap(/,/^}/ s/\breturn;/return 0;/' fs/proc/task_mmu.c
@@ -284,7 +291,7 @@ jobs:
           make -k -j$(nproc) Image 2>&1 | tee $WS/build.log
           # `tee` hides make's exit code; fail the step if the build failed
           test ${PIPESTATUS[0]} -eq 0
-
+ 
       - name: Upload build log (on failure)
         if: failure()
         uses: actions/upload-artifact@v7
@@ -314,3 +321,4 @@ jobs:
             ak3/*
           if-no-files-found: error
           compression-level: 7
+ 
