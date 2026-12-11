@@ -1,31 +1,31 @@
 name: WeienKernel Smart Build Workflow
-
-on:
-  workflow_dispatch:   
-      inputs:
-          gauguin:
-           description: "构建gauguin内核 (不会测试) Compile-gauguin-kernel(non test)"
-           required: true
-           type: boolean
-           default: false
-         
-          t6xmain:
-           description: "构建PYS110内核(SuSFS分支) Compile-pys110-kernel(susfs branch)"
-           required: true
-           type: boolean
-           default: false
  
-          t6x:
-           description: "构建PYS110内核(普通分支) Compile-pys110-kernel(normal branch)"
-           required: true
-           type: boolean
-           default: false
-        
+on:
+  workflow_dispatch:
+    inputs:
+      gauguin:
+        description: "构建gauguin内核 (不会测试) Compile-gauguin-kernel(non test)"
+        required: true
+        type: boolean
+        default: false
+ 
+      t6xmain:
+        description: "构建PYS110内核(SuSFS分支) Compile-pys110-kernel(susfs branch)"
+        required: true
+        type: boolean
+        default: false
+ 
+      t6x:
+        description: "构建PYS110内核(普通分支) Compile-pys110-kernel(normal branch)"
+        required: true
+        type: boolean
+        default: false
+ 
 jobs:
   BuildKernel:
     env:
-        GH_TOKEN: ${{ github.token }}
-        WS: ${{ github.workspace }}
+      GH_TOKEN: ${{ github.token }}
+      WS: ${{ github.workspace }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -33,72 +33,72 @@ jobs:
       checks: read
     steps:
       - uses: actions/checkout@v7
-      
+ 
       - name: Setup SWAP
         uses: pierotofy/set-swap-space@master
         with:
           swap-size-gb: 16
-          
+ 
       - name: Before Compile's Check
         run: |
           echo "Start choose check"
           if [[ "${{ inputs.gauguin }}" == "true" && "${{ inputs.t6x }}" != "true" && "${{ inputs.t6xmain }}" != "true" ]] || \
           [[ "${{ inputs.gauguin }}" != "true" && "${{ inputs.t6x }}" == "true" && "${{ inputs.t6xmain }}" != "true" ]] || \
-          [[ "${{ inputs.gauguin }}" != "true" && "${{ inputs.t6x }}" != "true" && "${{ inputs.t6xmain }}" == "true" ]]; then     
-          echo "✓ Check Passed"
-          echo "continue..."
+          [[ "${{ inputs.gauguin }}" != "true" && "${{ inputs.t6x }}" != "true" && "${{ inputs.t6xmain }}" == "true" ]]; then
+            echo "✓ Check Passed"
+            echo "continue..."
           else
-          echo "X Check Failed"
-          echo "You can't selection more than one's on top area"
-          exit 1
+            echo "X Check Failed"
+            echo "You can't selection more than one's on top area"
+            exit 1
           fi
-          
+ 
       - name: Install build dep
         run: |
           sudo apt update
           sudo apt install -y \
-          libssl-dev \
-          libelf-dev \
-          libdw-dev \
-          build-essential \
-          dwarves \
-          gcc-aarch64-linux-gnu \
-          linux-tools-common 
-          
+            libssl-dev \
+            libelf-dev \
+            libdw-dev \
+            build-essential \
+            dwarves \
+            gcc-aarch64-linux-gnu \
+            linux-tools-common
+ 
       - name: Clone Kernel Source
         run: |
           if [[ "${{ inputs.gauguin }}" == "true" ]]; then
-            git clone https://github.com/TheWeienKernelProject/android_WeienKernel_xiaomi_gauguin.git gauguin --depth=1 -b lineage-24.0-new!
+            git clone https://github.com/TheWeienKernelProject/android_WeienKernel_xiaomi_gauguin.git gauguin --depth=1 -b lineage-24.0-new
           fi
-          
+ 
           if [[ "${{ inputs.t6xmain }}" == "true" ]]; then
-            # git clone https://github.com/liuweien339-sys/android_kernel_oneplus_mt6878.git --depth=1 -b oneplus/mt6878_b_16.0_turbo_6x mt6878       
-            git clone https://github.com/liuweien339-sys/android_kernel_oneplus_mt6878.git --depth=1 -b backport mt6878     
+            # git clone https://github.com/liuweien339-sys/android_kernel_oneplus_mt6878.git --depth=1 -b oneplus/mt6878_b_16.0_turbo_6x mt6878
+            git clone https://github.com/liuweien339-sys/android_kernel_oneplus_mt6878.git --depth=1 -b backport mt6878
             git clone https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_mt6878 --depth=1 -b oneplus/mt6878_b_16.0_turbo_6x modules
           fi
-          
+ 
           if [[ "${{ inputs.t6x }}" == "true" ]]; then
             git clone https://github.com/TheWeienKernelProject/android_WeienKernel_oneplus_mt6878.git --depth=1 -b oneplus/mt6878_b_16.0_turbo_6x mt6878
             git clone https://github.com/TheWeienKernelProject/android_WeienKernel_modules_and_devicetree_oneplus_mt6878 --depth=1 -b oneplus/mt6878_b_16.0_turbo_6x modules
           fi
-          
+ 
           if [[ "${{ inputs.gauguin }}" != "true" ]]; then
-          cp -r $WS/modules/vendor $WS/ 
-          cp -r $WS/modules/kernel $WS/
+            cp -r $WS/modules/vendor $WS/
+            cp -r $WS/modules/kernel $WS/
           fi
-          
+ 
       - name: Download Clang Toolchain
         run: |
           if [[ "${{ inputs.gauguin }}" == "true" ]]; then
-             curl -LO https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android17-release/clang-r584948.tar.gz
-             mkdir -p toolchains/clang-r584948
-             tar -xf "clang-r584948.tar.gz" -C "toolchains/clang-r584948"    
+            curl -LO https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android17-release/clang-r584948.tar.gz
+            mkdir -p toolchains/clang-r584948
+            tar -xf "clang-r584948.tar.gz" -C "toolchains/clang-r584948"
           else
-             curl -LO https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android14-qpr3-release/clang-r487747c.tar.gz
-             mkdir -p toolchains/clang-r487747c      
-             tar -xf "clang-r487747c.tar.gz" -C "toolchains/clang-r487747c"
-             fi
-      
+            curl -LO https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android14-qpr3-release/clang-r487747c.tar.gz
+            mkdir -p toolchains/clang-r487747c
+            tar -xf "clang-r487747c.tar.gz" -C "toolchains/clang-r487747c"
+          fi
+ 
       - name: Include goodies
         run: |
           if [[ "${{ inputs.gauguin }}" == "true" ]]; then
@@ -107,13 +107,12 @@ jobs:
             cd mt6878
           fi
           if [[ "${{ inputs.t6x }}" != "true" ]]; then
-          curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash -s main  
+            curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash -s main
           fi
           if [[ "${{ inputs.gauguin }}" == "true" ]]; then
             sed -i '171s/error/warning/g' drivers/kernelsu/Kbuild
             sed -i '82s/-dirty//g' drivers/kernelsu/Kbuild
-
-            clear
+ 
             echo "========="
             echo "注意!!!"
             echo "WeienKernel已暂时放弃对gauguin的完全维护 所以此处的susfs补丁出现失败的情况很正常"
@@ -122,35 +121,36 @@ jobs:
             echo "Workflow将会在10秒后继续"
             echo "========="
             sleep 10
-            
+ 
             curl -Lo susfs.patch https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/refs/heads/mainline/Patches/Patch/susfs_patch_to_5.4.patch || true
             curl -Lo inline.sh https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/refs/heads/mainline/Patches/susfs_inline_hook_patches.sh || true
-            patch -p1 < susfs.patch
-            bash inline.sh       
+            patch -p1 < susfs.patch || true
+            bash inline.sh || true
             cd $WS/
             git clone https://github.com/Sakion-Team/Re-Kernel/ -b main --depth=1
             git clone https://github.com/maxsteeel/nomount/ -b master --depth=1
-            mkdir $WS/gauguin/fs/nomount
-            mkdir $WS/gauguin/drivers/rekernel
+            mkdir -p $WS/gauguin/fs/nomount
+            mkdir -p $WS/gauguin/drivers/rekernel
             cp $WS/Re-Kernel/Integrate/rekernel/* $WS/gauguin/drivers/rekernel
             cp $WS/nomount/kernel/src/* $WS/gauguin/fs/nomount
             cd $WS/gauguin/
-            bash $WS/Re-Kernel/Integrate/patches.sh 
-            bash $WS/nomount/kernel/setup.sh     
+            bash $WS/Re-Kernel/Integrate/patches.sh || true
+            bash $WS/nomount/kernel/setup.sh || true
           else
             cd $WS/mt6878
             curl -Lo ds.patch https://raw.githubusercontent.com/ravindu644/Droidspaces-OSS/refs/heads/main/Documentation/resources/kernel-patches/GKI/below-kernel-6.12/001.GKI-below-6.12-fix_sysvipc_kabi_6_7_8.patch
             patch -p1 < ds.patch || true
-
+ 
             cd $WS
             git clone https://github.com/maxsteeel/nomount/ -b master --depth=1
-            mkdir $WS/mt6878/fs/nomount
+            mkdir -p $WS/mt6878/fs/nomount
             cp $WS/nomount/kernel/src/* $WS/mt6878/fs/nomount
             cd $WS/mt6878/
-            bash $WS/nomount/kernel/setup.sh 
+            bash $WS/nomount/kernel/setup.sh || true
           fi
-            
+ 
           if [[ "${{ inputs.t6xmain }}" == "true" ]]; then
+            cd $WS
             git clone https://gitlab.com/simonpunk/susfs4ksu.git -b gki-android14-6.1 --depth=1 susfs
             cd susfs
             cp kernel_patches/50_add_susfs_in_gki-android14-6.1.patch $WS/mt6878
@@ -162,45 +162,48 @@ jobs:
             patch -p1 < 50_add_susfs_in_gki-android14-6.1.patch
             sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' security/Kconfig
             wget -O- https://github.com/vc-teahouse/Baseband-guard/raw/main/setup.sh | bash
-            fi
+          fi
+ 
       - name: Build Kernel
         run: |
           if [[ "${{ inputs.gauguin }}" == "true" ]]; then
-            export PATH="$WS/toolchains/clang-r584948/bin:$PATH"            
+            export PATH="$WS/toolchains/clang-r584948/bin:$PATH"
           else
             export PATH="$WS/toolchains/clang-r487747c/bin:$PATH"
           fi
-            export ARCH=arm64
-            export SUBARCH=arm64
-            export LLVM=1
-            export LLVM_IAS=1
-            export CROSS_COMPILE=aarch64-linux-gnu-
-            export KBUILD_BUILD_USER="twkp" 
-            export KBUILD_BUILD_HOST="liuweien339-sys"
-          
+          export ARCH=arm64
+          export SUBARCH=arm64
+          export LLVM=1
+          export LLVM_IAS=1
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          export KBUILD_BUILD_USER="twkp"
+          export KBUILD_BUILD_HOST="liuweien339-sys"
+ 
           if [[ "${{ inputs.gauguin }}" == "true" ]]; then
-             cd $WS/gauguin
-             make vendor/lito-perf_defconfig vendor/xiaomi/gauguin.config vendor/addon.config
+            cd $WS/gauguin
+            make vendor/lito-perf_defconfig vendor/xiaomi/gauguin.config vendor/addon.config
           else
-             cd $WS/mt6878
-             make device_build_defconfig addon.config
+            cd $WS/mt6878
+            make device_build_defconfig addon.config
           fi
-          
-             make -j$(nproc) Image 2>&1 | tee $WS/build.log
-          
+ 
+          make -j$(nproc) Image 2>&1 | tee $WS/build.log
+          # `tee` hides make's exit code; fail the step if the build failed
+          test ${PIPESTATUS[0]} -eq 0
+ 
       - name: Make AnyKernel3
         run: |
-            ZIP_NAME="BuildSummary"
-            git clone https://github.com/liuweien339-sys/AnyKernel3.git ak3
-            if [[ "${{ inputs.gauguin }}" == "true" ]]; then
-               cp gauguin/arch/arm64/boot/Image ak3/
-            else
-               cp mt6878/arch/arm64/boot/Image ak3/
-            fi   
-            cp build.log ak3/
-            cd ak3 
-            zip -r9 ../"${ZIP_NAME}.zip" * -x .git
-
+          ZIP_NAME="BuildSummary"
+          git clone https://github.com/liuweien339-sys/AnyKernel3.git ak3
+          if [[ "${{ inputs.gauguin }}" == "true" ]]; then
+            cp gauguin/arch/arm64/boot/Image ak3/
+          else
+            cp mt6878/arch/arm64/boot/Image ak3/
+          fi
+          cp build.log ak3/
+          cd ak3
+          zip -r9 ../"${ZIP_NAME}.zip" * -x .git
+ 
       - name: Upload Kernel Summary
         uses: actions/upload-artifact@v7
         with:
@@ -209,3 +212,4 @@ jobs:
             ak3/*
           if-no-files-found: error
           compression-level: 7
+ 
