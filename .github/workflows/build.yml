@@ -261,6 +261,11 @@ jobs:
  
           if [[ "${{ inputs.gauguin }}" == "true" ]]; then
             cd $WS/gauguin
+            # Fix: "fatal error: './trace.h' / './pll_trace.h' / 'cam_req_mgr_core.h' file not found".
+            # Qualcomm drivers include headers (TRACE_INCLUDE_PATH ".", cam_trace.h -> cam_req_mgr_core.h)
+            # relative to the .c file's own directory. Newer clang no longer resolves those, so make every
+            # kbuild directory search itself for "quoted" includes (-iquote does not affect <...> includes).
+            printf '\nccflags-y += -iquote $(srctree)/$(src)\n' >> scripts/Makefile.lib
             # Newer clang treats `return;` in a non-void function as a hard error (-Wreturn-mismatch).
             # fs/proc/task_mmu.c show_smap() has one (most likely from a patch), so make it `return 0;`.
             sed -i '/^static int show_smap(/,/^}/ s/\breturn;/return 0;/' fs/proc/task_mmu.c
@@ -275,9 +280,18 @@ jobs:
             make device_build_defconfig addon.config
           fi
  
-          make -j$(nproc) Image 2>&1 | tee $WS/build.log
+          # -k: keep going after the first error so a single run lists every broken file
+          make -k -j$(nproc) Image 2>&1 | tee $WS/build.log
           # `tee` hides make's exit code; fail the step if the build failed
           test ${PIPESTATUS[0]} -eq 0
+
+      - name: Upload build log (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
  
       - name: Make AnyKernel3
         run: |
@@ -300,4 +314,3 @@ jobs:
             ak3/*
           if-no-files-found: error
           compression-level: 7
- 
