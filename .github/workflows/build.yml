@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
 env:
-  CLANG: clang-r584948c
+  CLANG: clang-r584948
   ARCH: arm64
   SUBARCH: arm64
   LLVM: "1"
@@ -39,7 +39,7 @@ jobs:
         if: steps.clang.outputs.cache-hit != 'true'
         run: |
           curl -fL --retry 5 -o "$CLANG.tar.gz" \
-            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android17-release/$CLANG.tar.gz"
+            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/mirror-goog-main-llvm-toolchain-source/$CLANG.tar.gz"
           mkdir -p "toolchains/$CLANG"
           tar -xf "$CLANG.tar.gz" -C "toolchains/$CLANG"
           "toolchains/$CLANG/bin/clang" --version
