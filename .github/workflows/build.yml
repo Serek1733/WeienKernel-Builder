@@ -123,7 +123,7 @@ jobs:
 
             patch -p1 < susfs.patch || true
 
-            # CHANGED: manually apply the 4 hunks that failed on this tree
+            # manually apply the 4 hunks that failed on this tree
             python3 - <<'PYEOF'
           import os, re, sys
 
@@ -135,9 +135,29 @@ jobs:
               with open(p, "w", encoding="utf-8", errors="surrogateescape") as f:
                   f.write(s)
 
-          def die(msg):
+          def rm(p):
+              if os.path.exists(p):
+                  os.remove(p)
+
+          def die(msg, s=None, keyword=None):
+              if s is not None and keyword:
+                  print("----- DEBUG: code around '%s' -----" % keyword)
+                  hits = [m.start() for m in re.finditer(re.escape(keyword), s)]
+                  print("occurrences: %d" % len(hits))
+                  for h in hits[:3]:
+                      print("--- line %d ---" % (s.count("\n", 0, h) + 1))
+                      print(s[h:h + 1500])
+                  print("----- END DEBUG -----")
               print("::error::" + msg)
               sys.exit(1)
+
+          def find_after(s, start_pat, target_pat, limit):
+              tgt = re.compile(target_pat, re.M)
+              for dm in re.finditer(start_pat, s, re.M):
+                  tm = tgt.search(s, dm.end())
+                  if tm and tm.start() - dm.end() < limit:
+                      return tm
+              return None
 
           INC = ("#ifdef CONFIG_KSU_SUSFS\n"
                  "#include <linux/susfs_def.h>\n"
@@ -150,79 +170,73 @@ jobs:
               s = read(path)
               m = re.search(r'^#include "internal.h"\n', s, re.M)
               if not m:
-                  die("anchor #include \"internal.h\" not found in " + path)
+                  die('anchor #include "internal.h" not found in ' + path, s, "#include")
               block = INC + EXT
               if with_define and "define CL_COPY_MNT_NS" not in s:
                   block += "\n#define CL_COPY_MNT_NS BIT(25) /* used by copy_mnt_ns() */\n"
               block += "#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n"
               s = s[:m.end()] + block + s[m.end():]
               write(path, s)
-              os.remove(path + ".rej") if os.path.exists(path + ".rej") else None
               print("fixed header hunk in " + path)
 
           # fs/super.c hunk #1
           if os.path.exists("fs/super.c.rej"):
               fix_header("fs/super.c", False)
+              rm("fs/super.c.rej")
 
           # fs/namespace.c hunks #1 and #6
           if os.path.exists("fs/namespace.c.rej"):
-              rej = read("fs/namespace.c.rej")
               p = "fs/namespace.c"
-              if "Hunk" in rej or "@@ -26" in rej:
-                  fix_header(p, True)
+              fix_header(p, True)
               s = read(p)
-              if "@@ -1098" in rej or "bypass_orig_flow" in rej:
-                  i = s.find("vfs_kern_mount(struct file_system_type *type")
-                  if i < 0:
-                      die("vfs_kern_mount not found in fs/namespace.c")
-                  anchor = "mnt = alloc_vfsmnt(name);"
-                  j = s.find(anchor, i)
-                  if j < 0 or j - i > 2000:
-                      die("alloc_vfsmnt anchor not found near vfs_kern_mount")
-                  block = ("#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n"
-                           "\tif (static_branch_unlikely(&susfs_is_sdcard_android_data_not_decrypted)) {\n"
-                           "\t\tif (susfs_is_current_ksu_domain()) {\n"
-                           "\t\t\tmnt = susfs_alloc_non_unshare_ksu_vfsmnt(name ?: \"none\");\n"
-                           "\t\t\tgoto bypass_orig_flow;\n"
-                           "\t\t}\n"
-                           "\t}\n"
-                           "#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n"
-                           "\n\t")
-                  tail = ("mnt = alloc_vfsmnt(name);\n"
-                          "\n#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n"
-                          "bypass_orig_flow:\n"
-                          "#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n")
-                  s = s[:j] + block + tail + s[j + len(anchor) + 1:]
-                  write(p, s)
-                  print("fixed vfs_kern_mount hunk in fs/namespace.c")
-              os.remove(p + ".rej")
+              am = find_after(
+                  s,
+                  r'vfs_kern_mount\(struct file_system_type',
+                  r'^[ \t]+mnt\s*=\s*alloc_vfsmnt\([^\n]*\);[ \t]*\n',
+                  3000)
+              if not am:
+                  die("alloc_vfsmnt anchor not found near vfs_kern_mount", s, "vfs_kern_mount")
+              block = ("#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n"
+                       "\tif (static_branch_unlikely(&susfs_is_sdcard_android_data_not_decrypted)) {\n"
+                       "\t\tif (susfs_is_current_ksu_domain()) {\n"
+                       "\t\t\tmnt = susfs_alloc_non_unshare_ksu_vfsmnt(name ?: \"none\");\n"
+                       "\t\t\tgoto bypass_orig_flow;\n"
+                       "\t\t}\n"
+                       "\t}\n"
+                       "#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n"
+                       "\n")
+              label = ("\n#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n"
+                       "bypass_orig_flow:\n"
+                       "#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n")
+              s = s[:am.start()] + block + am.group(0) + label + s[am.end():]
+              write(p, s)
+              rm(p + ".rej")
+              print("fixed vfs_kern_mount hunk in " + p)
 
           # fs/proc/task_mmu.c hunk #7
           if os.path.exists("fs/proc/task_mmu.c.rej"):
               p = "fs/proc/task_mmu.c"
               s = read(p)
-              i = s.find("pagemap_read(struct file *file")
-              if i < 0:
-                  die("pagemap_read not found in " + p)
-              anchor = "ret = walk_page_range(start_vaddr, end, &pagemap_walk);"
-              j = s.find(anchor, i)
-              if j < 0:
-                  die("walk_page_range anchor not found in pagemap_read")
+              wm = find_after(
+                  s,
+                  r'pagemap_read\(struct file',
+                  r'^[ \t]+ret\s*=\s*walk_page_range\(start_vaddr, end, &pagemap_walk\);[ \t]*\n',
+                  3000)
+              if not wm:
+                  die("walk_page_range anchor not found in pagemap_read", s, "pagemap_read")
               block = ("#ifdef CONFIG_KSU_SUSFS_SUS_MAP\n"
                        "\t\t{\n"
                        "\t\t\tstruct vm_area_struct *susfs_vma = find_vma(mm, start_vaddr);\n"
                        "\t\t\tif (susfs_vma && susfs_vma->vm_file && SUSFS_IS_INODE_SUS_MAP(file_inode(susfs_vma->vm_file)))\n"
                        "\t\t\t\tgoto bypass_orig_flow;\n"
                        "\t\t}\n"
-                       "#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MAP\n"
-                       "\t\t")
-              tail = (anchor + "\n"
-                      "#ifdef CONFIG_KSU_SUSFS_SUS_MAP\n"
-                      "bypass_orig_flow:\n"
-                      "#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MAP\n")
-              s = s[:j] + block + tail + s[j + len(anchor) + 1:]
+                       "#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MAP\n")
+              label = ("#ifdef CONFIG_KSU_SUSFS_SUS_MAP\n"
+                       "bypass_orig_flow:\n"
+                       "#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MAP\n")
+              s = s[:wm.start()] + block + wm.group(0) + label + s[wm.end():]
               write(p, s)
-              os.remove(p + ".rej")
+              rm(p + ".rej")
               print("fixed pagemap_read hunk in " + p)
           PYEOF
 
