@@ -144,9 +144,9 @@ jobs:
                   print("----- DEBUG: code around '%s' -----" % keyword)
                   hits = [m.start() for m in re.finditer(re.escape(keyword), s)]
                   print("occurrences: %d" % len(hits))
-                  for h in hits[:3]:
+                  for h in hits[:5]:
                       print("--- line %d ---" % (s.count("\n", 0, h) + 1))
-                      print(s[h:h + 1500])
+                      print(s[max(0, h - 300):h + 600])
                   print("----- END DEBUG -----")
               print("::error::" + msg)
               sys.exit(1)
@@ -189,13 +189,13 @@ jobs:
               p = "fs/namespace.c"
               fix_header(p, True)
               s = read(p)
-              am = find_after(
-                  s,
-                  r'vfs_kern_mount\(struct file_system_type',
-                  r'^[ \t]+mnt\s*=\s*alloc_vfsmnt\([^\n]*\);[ \t]*\n',
-                  3000)
-              if not am:
-                  die("alloc_vfsmnt anchor not found near vfs_kern_mount", s, "vfs_kern_mount")
+              # CHANGED: only vfs_kern_mount uses exactly "alloc_vfsmnt(name)"
+              cands = list(re.finditer(
+                  r'^[ \t]+mnt\s*=\s*alloc_vfsmnt\(name\);[ \t]*\n', s, re.M))
+              if len(cands) != 1:
+                  die("expected exactly 1 'mnt = alloc_vfsmnt(name);' in fs/namespace.c, found %d" % len(cands),
+                      s, "alloc_vfsmnt(")
+              am = cands[0]
               block = ("#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n"
                        "\tif (static_branch_unlikely(&susfs_is_sdcard_android_data_not_decrypted)) {\n"
                        "\t\tif (susfs_is_current_ksu_domain()) {\n"
@@ -317,15 +317,20 @@ jobs:
 
           if [[ "${{ inputs.gauguin }}" == "true" ]]; then
             cd $WS/gauguin
+
+            # CHANGED: binder.c uses TF_UPDATE_TXN but this tree's uapi header lacks it
+            if ! grep -q 'TF_UPDATE_TXN' include/uapi/linux/android/binder.h; then
+              echo "Adding missing TF_UPDATE_TXN to include/uapi/linux/android/binder.h"
+              sed -i '/TF_ACCEPT_FDS[[:space:]]*=/a\	TF_UPDATE_TXN	= 0x40,	/* update the transaction */' include/uapi/linux/android/binder.h
+            fi
+            grep -n 'TF_' include/uapi/linux/android/binder.h | head -20
+
             if [[ "${{ inputs.plain }}" == "true" ]]; then
               make vendor/lito-perf_defconfig vendor/xiaomi/gauguin.config
             else
               make vendor/lito-perf_defconfig vendor/xiaomi/gauguin.config vendor/addon.config
 
-              # CHANGED: undo addon.config options that break / bootloop gauguin 4.19
-              #  - VIRTUALIZATION/KVM: kvm_host.h breaks the build (mmu_notifier_event)
-              #  - ARM64_VA_BITS_48: Qualcomm 4.19 expects 39-bit, likely bootloop cause
-              #  - ARM64_VHE: only useful with KVM
+              # undo addon.config options that break / bootloop gauguin 4.19
               scripts/config --file .config \
                 -d VIRTUALIZATION -d KVM -d ARM64_VHE \
                 -d ARM64_VA_BITS_48 -e ARM64_VA_BITS_39
