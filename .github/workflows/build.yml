@@ -321,6 +321,19 @@ jobs:
               make vendor/lito-perf_defconfig vendor/xiaomi/gauguin.config
             else
               make vendor/lito-perf_defconfig vendor/xiaomi/gauguin.config vendor/addon.config
+
+              # CHANGED: undo addon.config options that break / bootloop gauguin 4.19
+              #  - VIRTUALIZATION/KVM: kvm_host.h breaks the build (mmu_notifier_event)
+              #  - ARM64_VA_BITS_48: Qualcomm 4.19 expects 39-bit, likely bootloop cause
+              #  - ARM64_VHE: only useful with KVM
+              scripts/config --file .config \
+                -d VIRTUALIZATION -d KVM -d ARM64_VHE \
+                -d ARM64_VA_BITS_48 -e ARM64_VA_BITS_39
+              make olddefconfig
+
+              echo "===== CHECK CONFIG ====="
+              grep -E '^(# )?CONFIG_(VIRTUALIZATION|KVM|ARM64_VHE|ARM64_VA_BITS_39|ARM64_VA_BITS_48|ARM64_VA_BITS|KSU_SUSFS)[= ]' .config || true
+              echo "========================"
             fi
           else
             cd $WS/mt6878
