@@ -44,10 +44,11 @@ jobs:
           tar -xf "$CLANG.tar.gz" -C "toolchains/$CLANG"
           "toolchains/$CLANG/bin/clang" --version
 
-      - name: Add KernelSU (ReSukiSU)
+      - name: Add KernelSU (BakaSU)
         working-directory: kernel
         run: |
-          curl -fLSs https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/main/kernel/setup.sh | bash
+          curl -fLSs https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh | bash
+          git -C KernelSU remote get-url origin | grep -q Baka-SU/BakaSU
           sed -i 's/-dirty//g' KernelSU/kernel/Kbuild
 
       - name: Apply SUSFS patch and hooks
@@ -132,22 +133,23 @@ jobs:
         working-directory: kernel
         run: |
           export PATH="$GITHUB_WORKSPACE/toolchains/$CLANG/bin:$PATH"
-          make vendor/lito-perf_defconfig vendor/xiaomi/gauguin.config vendor/addon.config
+          make O=out vendor/lito-perf_defconfig vendor/xiaomi/gauguin.config vendor/addon.config
           # KVM in this source doesn't compile, so turn it off
-          scripts/config -d VIRTUALIZATION -d KVM
-          make olddefconfig
+          scripts/config --file out/.config -d VIRTUALIZATION -d KVM
+          make O=out olddefconfig
+          grep -qx CONFIG_KSU=y out/.config
 
       - name: Compile
         working-directory: kernel
         run: |
           export PATH="$GITHUB_WORKSPACE/toolchains/$CLANG/bin:$PATH"
-          make -j"$(nproc)" Image 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
+          make -j"$(nproc)" O=out Image 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
 
       - name: Upload Image
         uses: actions/upload-artifact@v7
         with:
           name: Image
-          path: kernel/arch/arm64/boot/Image
+          path: kernel/out/arch/arm64/boot/Image
           if-no-files-found: error
 
       - name: Upload build log
