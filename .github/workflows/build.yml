@@ -189,17 +189,18 @@ jobs:
               p = "fs/namespace.c"
               fix_header(p, True)
               s = read(p)
-              # CHANGED: only vfs_kern_mount uses exactly "alloc_vfsmnt(name)"
+              # CHANGED: this tree is an fs_context backport; the hook goes in
+              # vfs_create_mount() which does alloc_vfsmnt(fc->source ?: "none")
               cands = list(re.finditer(
-                  r'^[ \t]+mnt\s*=\s*alloc_vfsmnt\(name\);[ \t]*\n', s, re.M))
+                  r'^[ \t]+mnt\s*=\s*alloc_vfsmnt\(fc->source \?: "none"\);[ \t]*\n', s, re.M))
               if len(cands) != 1:
-                  die("expected exactly 1 'mnt = alloc_vfsmnt(name);' in fs/namespace.c, found %d" % len(cands),
+                  die("expected exactly 1 'mnt = alloc_vfsmnt(fc->source ?: \"none\");' in fs/namespace.c, found %d" % len(cands),
                       s, "alloc_vfsmnt(")
               am = cands[0]
               block = ("#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n"
                        "\tif (static_branch_unlikely(&susfs_is_sdcard_android_data_not_decrypted)) {\n"
                        "\t\tif (susfs_is_current_ksu_domain()) {\n"
-                       "\t\t\tmnt = susfs_alloc_non_unshare_ksu_vfsmnt(name ?: \"none\");\n"
+                       "\t\t\tmnt = susfs_alloc_non_unshare_ksu_vfsmnt(fc->source ?: \"none\");\n"
                        "\t\t\tgoto bypass_orig_flow;\n"
                        "\t\t}\n"
                        "\t}\n"
@@ -211,7 +212,7 @@ jobs:
               s = s[:am.start()] + block + am.group(0) + label + s[am.end():]
               write(p, s)
               rm(p + ".rej")
-              print("fixed vfs_kern_mount hunk in " + p)
+              print("fixed vfs_create_mount hunk in " + p)
 
           # fs/proc/task_mmu.c hunk #7
           if os.path.exists("fs/proc/task_mmu.c.rej"):
@@ -318,7 +319,7 @@ jobs:
           if [[ "${{ inputs.gauguin }}" == "true" ]]; then
             cd $WS/gauguin
 
-            # CHANGED: binder.c uses TF_UPDATE_TXN but this tree's uapi header lacks it
+            # binder.c uses TF_UPDATE_TXN but this tree's uapi header lacks it
             if ! grep -q 'TF_UPDATE_TXN' include/uapi/linux/android/binder.h; then
               echo "Adding missing TF_UPDATE_TXN to include/uapi/linux/android/binder.h"
               sed -i '/TF_ACCEPT_FDS[[:space:]]*=/a\	TF_UPDATE_TXN	= 0x40,	/* update the transaction */' include/uapi/linux/android/binder.h
