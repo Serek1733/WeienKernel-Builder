@@ -29,6 +29,11 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       WS: ${{ github.workspace }}
+      # Clang used for gauguin. Original values were:
+      #   GAUGUIN_CLANG_BRANCH: android17-release
+      #   GAUGUIN_CLANG_NAME:   clang-r584948
+      GAUGUIN_CLANG_BRANCH: android14-qpr3-release
+      GAUGUIN_CLANG_NAME: clang-r487747c
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -91,9 +96,18 @@ jobs:
 
       - name: Download Clang Toolchain
         run: |
-          curl -fLO https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android14-qpr3-release/clang-r487747c.tar.gz
-          mkdir -p toolchains/clang-r487747c
-          tar -xf "clang-r487747c.tar.gz" -C "toolchains/clang-r487747c"
+          if [[ "${{ inputs.gauguin }}" == "true" ]]; then
+            CLANG_BRANCH="$GAUGUIN_CLANG_BRANCH"
+            CLANG_NAME="$GAUGUIN_CLANG_NAME"
+          else
+            CLANG_BRANCH="android14-qpr3-release"
+            CLANG_NAME="clang-r487747c"
+          fi
+          echo "CLANG_NAME=$CLANG_NAME" >> "$GITHUB_ENV"
+          echo "Using $CLANG_NAME from $CLANG_BRANCH"
+          curl -fLO "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/${CLANG_BRANCH}/${CLANG_NAME}.tar.gz"
+          mkdir -p "toolchains/${CLANG_NAME}"
+          tar -xf "${CLANG_NAME}.tar.gz" -C "toolchains/${CLANG_NAME}"
 
       - name: Include goodies
         if: ${{ !(inputs.gauguin && inputs.plain) }}
@@ -189,7 +203,7 @@ jobs:
               p = "fs/namespace.c"
               fix_header(p, True)
               s = read(p)
-              # CHANGED: this tree is an fs_context backport; the hook goes in
+              # this tree is an fs_context backport; the hook goes in
               # vfs_create_mount() which does alloc_vfsmnt(fc->source ?: "none")
               cands = list(re.finditer(
                   r'^[ \t]+mnt\s*=\s*alloc_vfsmnt\(fc->source \?: "none"\);[ \t]*\n', s, re.M))
@@ -305,7 +319,7 @@ jobs:
       - name: Build Kernel
         run: |
           set -o pipefail
-          export PATH="$WS/toolchains/clang-r487747c/bin:$PATH"
+          export PATH="$WS/toolchains/$CLANG_NAME/bin:$PATH"
           export ARCH=arm64
           export SUBARCH=arm64
           export LLVM=1
@@ -324,7 +338,6 @@ jobs:
               echo "Adding missing TF_UPDATE_TXN to include/uapi/linux/android/binder.h"
               sed -i '/TF_ACCEPT_FDS[[:space:]]*=/a\	TF_UPDATE_TXN	= 0x40,	/* update the transaction */' include/uapi/linux/android/binder.h
             fi
-            grep -n 'TF_' include/uapi/linux/android/binder.h | head -20
 
             if [[ "${{ inputs.plain }}" == "true" ]]; then
               make vendor/lito-perf_defconfig vendor/xiaomi/gauguin.config
@@ -346,7 +359,48 @@ jobs:
             make device_build_defconfig addon.config
           fi
 
-          make -j$(nproc) Image 2>&1 | tee $WS/build.log
+          # -k keeps going after an error so one run lists ALL failing files
+          set +e
+          make -k -j$(nproc) Image 2>&1 | tee $WS/build.log
+          BUILD_RC=${PIPESTATUS[0]}
+
+          if [[ $BUILD_RC -ne 0 ]]; then
+            {
+              echo "===== FAILED TARGETS ====="
+              grep -E '\*\*\* \[' $WS/build.log | sed -nE 's/.*\*\*\* \[[^]]*: ([^]]*)\] Error.*/\1/p' | sort -u
+              echo
+              echo "===== ERRORS (with context) ====="
+              grep -nE -B3 -A5 'error:|fatal error:|ld\.lld: error|undefined (reference|symbol)' $WS/build.log | head -n 300
+            } > $WS/errors.log
+
+            echo
+            echo "===== ERROR SUMMARY (paste this) ====="
+            head -n 150 $WS/errors.log
+            echo "===== END ERROR SUMMARY ====="
+
+            {
+              echo '### Kernel build errors'
+              echo
+              echo '~~~'
+              head -n 150 $WS/errors.log
+              echo '~~~'
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "build ok" > $WS/errors.log
+          fi
+
+          exit $BUILD_RC
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-logs
+          path: |
+            build.log
+            errors.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Make AnyKernel3
         run: |
