@@ -127,6 +127,10 @@ jobs:
           # Re-Kernel's patch needs this flag (0x40 upstream), which this kernel lacks
           edit('include/uapi/linux/android/binder.h', 'enum transaction_flags {\n',
                'enum transaction_flags {\n\tTF_UPDATE_TXN = 0x40,\n')
+          # Stock source calls this function before declaring it
+          edit('net/core/skmsg.c', 'static void sk_psock_strp_read(struct strparser *strp, struct sk_buff *skb)\n',
+               'static struct sk_psock *sk_psock_from_strp(struct strparser *strp);\n\n'
+               'static void sk_psock_strp_read(struct strparser *strp, struct sk_buff *skb)\n')
           PY
 
       - name: Configure
@@ -143,7 +147,7 @@ jobs:
         working-directory: kernel
         run: |
           export PATH="$GITHUB_WORKSPACE/toolchains/$CLANG/bin:$PATH"
-          make -j"$(nproc)" O=out Image 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
+          make -k -j"$(nproc)" O=out Image 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
 
       - name: Upload Image
         uses: actions/upload-artifact@v7
