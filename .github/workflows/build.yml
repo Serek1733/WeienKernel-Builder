@@ -1,5 +1,5 @@
 name: WeienKernel Smart Build Workflow
- 
+
 on:
   workflow_dispatch:
     inputs:
@@ -8,19 +8,22 @@ on:
         required: true
         type: boolean
         default: false
- 
+      plain:
+        description: "gauguin不加额外功能 (启动测试) gauguin without extras (boot test)"
+        required: true
+        type: boolean
+        default: false
       t6xmain:
         description: "构建PYS110内核(SuSFS分支) Compile-pys110-kernel(susfs branch)"
         required: true
         type: boolean
         default: false
- 
       t6x:
         description: "构建PYS110内核(普通分支) Compile-pys110-kernel(normal branch)"
         required: true
         type: boolean
         default: false
- 
+
 jobs:
   BuildKernel:
     env:
@@ -33,64 +36,62 @@ jobs:
       checks: read
     steps:
       - uses: actions/checkout@v7
- 
+
       - name: Setup SWAP
         uses: pierotofy/set-swap-space@master
         with:
           swap-size-gb: 16
- 
+
       - name: Before Compile's Check
         run: |
-          echo "Start choose check"
-          if [[ "${{ inputs.gauguin }}" == "true" && "${{ inputs.t6x }}" != "true" && "${{ inputs.t6xmain }}" != "true" ]] || \
-          [[ "${{ inputs.gauguin }}" != "true" && "${{ inputs.t6x }}" == "true" && "${{ inputs.t6xmain }}" != "true" ]] || \
-          [[ "${{ inputs.gauguin }}" != "true" && "${{ inputs.t6x }}" != "true" && "${{ inputs.t6xmain }}" == "true" ]]; then
-            echo "✓ Check Passed"
-            echo "continue..."
-          else
-            echo "X Check Failed"
-            echo "You can't selection more than one's on top area"
+          count=0
+          for v in "${{ inputs.gauguin }}" "${{ inputs.t6x }}" "${{ inputs.t6xmain }}"; do
+            if [[ "$v" == "true" ]]; then count=$((count+1)); fi
+          done
+          if [[ $count -ne 1 ]]; then
+            echo "X Check Failed: select exactly one of gauguin / t6x / t6xmain"
             exit 1
           fi
- 
+          echo "✓ Check Passed"
+
       - name: Install build dep
         run: |
           sudo apt update
           sudo apt install -y \
-            libssl-dev \
-            libelf-dev \
-            libdw-dev \
-            build-essential \
-            dwarves \
-            gcc-aarch64-linux-gnu \
-            linux-tools-common
- 
+          libssl-dev \
+          libelf-dev \
+          libdw-dev \
+          build-essential \
+          dwarves \
+          gcc-aarch64-linux-gnu \
+          linux-tools-common
+
       - name: Clone Kernel Source
         run: |
           if [[ "${{ inputs.gauguin }}" == "true" ]]; then
             git clone https://github.com/TheWeienKernelProject/android_WeienKernel_xiaomi_gauguin.git gauguin --depth=1 -b 'lineage-24.0-new!'
           fi
- 
+
           if [[ "${{ inputs.t6xmain }}" == "true" ]]; then
             # git clone https://github.com/liuweien339-sys/android_kernel_oneplus_mt6878.git --depth=1 -b oneplus/mt6878_b_16.0_turbo_6x mt6878
             git clone https://github.com/liuweien339-sys/android_kernel_oneplus_mt6878.git --depth=1 -b backport mt6878
             git clone https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_mt6878 --depth=1 -b oneplus/mt6878_b_16.0_turbo_6x modules
           fi
- 
+
           if [[ "${{ inputs.t6x }}" == "true" ]]; then
             git clone https://github.com/TheWeienKernelProject/android_WeienKernel_oneplus_mt6878.git --depth=1 -b oneplus/mt6878_b_16.0_turbo_6x mt6878
             git clone https://github.com/TheWeienKernelProject/android_WeienKernel_modules_and_devicetree_oneplus_mt6878 --depth=1 -b oneplus/mt6878_b_16.0_turbo_6x modules
           fi
- 
+
           if [[ "${{ inputs.gauguin }}" != "true" ]]; then
             cp -r $WS/modules/vendor $WS/
             cp -r $WS/modules/kernel $WS/
           fi
- 
+
       - name: Download Clang Toolchain
         run: |
           if [[ "${{ inputs.gauguin }}" == "true" ]]; then
-            curl -fLO https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/mirror-goog-main-llvm-toolchain-source/clang-r584948.tar.gz
+            curl -fLO https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android17-release/clang-r584948.tar.gz
             mkdir -p toolchains/clang-r584948
             tar -xf "clang-r584948.tar.gz" -C "toolchains/clang-r584948"
           else
@@ -98,110 +99,34 @@ jobs:
             mkdir -p toolchains/clang-r487747c
             tar -xf "clang-r487747c.tar.gz" -C "toolchains/clang-r487747c"
           fi
- 
+
       - name: Include goodies
+        if: ${{ !(inputs.gauguin && inputs.plain) }}
         run: |
           if [[ "${{ inputs.gauguin }}" == "true" ]]; then
             cd gauguin
           else
             cd mt6878
           fi
+
           if [[ "${{ inputs.t6x }}" != "true" ]]; then
             curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash -s main
           fi
+
           if [[ "${{ inputs.gauguin }}" == "true" ]]; then
             sed -i '171s/error/warning/g' drivers/kernelsu/Kbuild
             sed -i '82s/-dirty//g' drivers/kernelsu/Kbuild
- 
+
             echo "========="
             echo "注意!!!"
             echo "WeienKernel已暂时放弃对gauguin的完全维护 所以此处的susfs补丁出现失败的情况很正常"
             echo "所以我们不保证编译一定通过"
             echo "========="
-            echo "Workflow将会在10秒后继续"
-            echo "========="
-            sleep 10
- 
-            curl -Lo susfs.patch https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/refs/heads/mainline/Patches/Patch/susfs_patch_to_4.19.patch || true
+
+            curl -Lo susfs.patch https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/refs/heads/mainline/Patches/Patch/susfs_patch_to_5.4.patch || true
             curl -Lo inline.sh https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/refs/heads/mainline/Patches/susfs_inline_hook_patches.sh || true
-            patch -p1 < susfs.patch || true
-            bash inline.sh || true
-            # The 4.19 susfs patch still rejects a few hunks on this tree; re-apply them by hand (idempotent)
-            cat > $WS/fix_susfs.py <<'PYEOF'
-          #!/usr/bin/env python3
-          """Re-apply the susfs_patch_to_4.19.patch hunks that are rejected on this tree (run from the kernel root)."""
-          import sys
- 
-          def rd(p):  return open(p, encoding='utf-8', errors='surrogateescape').read()
-          def wr(p, s): open(p, 'w', encoding='utf-8', errors='surrogateescape').write(s)
- 
-          def insert_after(path, anchor, block, marker):
-              s = rd(path)
-              if marker in s:
-                  return
-              i = s.find(anchor)
-              if i < 0:
-                  sys.exit("fix_susfs: anchor %r not found in %s" % (anchor, path))
-              j = s.find("\n", i) + 1
-              wr(path, s[:j] + block + s[j:])
- 
-          def replace_once(path, old, new, marker):
-              s = rd(path)
-              if marker in s:
-                  return
-              if s.count(old) != 1:
-                  sys.exit("fix_susfs: %r found %d times in %s" % (old, s.count(old), path))
-              wr(path, s.replace(old, new))
- 
-          INC = "#ifdef CONFIG_KSU_SUSFS\n#include <linux/susfs_def.h>\n#endif\n"
-          MNT = ("#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n"
-                 "extern bool susfs_is_current_ksu_domain(void);\n"
-                 "extern struct static_key_true susfs_is_sdcard_android_data_not_decrypted;\n"
-                 "#endif\n")
- 
-          # fs/super.c: header + externs
-          insert_after("fs/super.c", '#include "internal.h"', INC + MNT,
-                       "susfs_is_sdcard_android_data_not_decrypted;")
- 
-          # fs/namespace.c: header + externs + CL_COPY_MNT_NS
-          insert_after("fs/namespace.c", '#include "internal.h"',
-                       INC + MNT + "#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n#define CL_COPY_MNT_NS BIT(25) /* used by copy_mnt_ns() */\n#endif\n",
-                       "define CL_COPY_MNT_NS")
- 
-          # fs/namespace.c: ksu mounts get a fake vfsmnt (vfs_create_mount() on this tree)
-          replace_once("fs/namespace.c",
-              '\tmnt = alloc_vfsmnt(fc->source ?: "none");\n\tif (!mnt)\n\t\treturn ERR_PTR(-ENOMEM);\n',
-              '#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n'
-              '\tif (static_branch_unlikely(&susfs_is_sdcard_android_data_not_decrypted)) {\n'
-              '\t\tif (susfs_is_current_ksu_domain()) {\n'
-              '\t\t\tmnt = susfs_alloc_non_unshare_ksu_vfsmnt(fc->source ?: "none");\n'
-              '\t\t\tgoto bypass_orig_flow;\n'
-              '\t\t}\n'
-              '\t}\n'
-              '#endif\n'
-              '\tmnt = alloc_vfsmnt(fc->source ?: "none");\n'
-              '#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n'
-              'bypass_orig_flow:\n'
-              '#endif\n'
-              '\tif (!mnt)\n\t\treturn ERR_PTR(-ENOMEM);\n',
-              "susfs_alloc_non_unshare_ksu_vfsmnt(fc->source")
- 
-          # fs/proc/task_mmu.c: pagemap_read() SUS_MAP hook
-          replace_once("fs/proc/task_mmu.c",
-              '\t\tret = walk_page_range(start_vaddr, end, &pagemap_walk);\n',
-              '#ifdef CONFIG_KSU_SUSFS_SUS_MAP\n'
-              '\t\tvma = find_vma(mm, start_vaddr);\n'
-              '\t\tif (vma && vma->vm_file && SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file)))\n'
-              '\t\t\tgoto bypass_orig_flow;\n'
-              '#endif\n'
-              '\t\tret = walk_page_range(start_vaddr, end, &pagemap_walk);\n'
-              '#ifdef CONFIG_KSU_SUSFS_SUS_MAP\n'
-              'bypass_orig_flow:\n'
-              '#endif\n',
-              "SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file)))\n\t\t\tgoto bypass_orig_flow")
-          print("susfs fixups applied")
-          PYEOF
-            python3 $WS/fix_susfs.py
+            patch -p1 < susfs.patch || echo "::warning::SuSFS patch had rejects"
+            bash inline.sh
             cd $WS/
             git clone https://github.com/Sakion-Team/Re-Kernel/ -b main --depth=1
             git clone https://github.com/maxsteeel/nomount/ -b master --depth=1
@@ -210,27 +135,22 @@ jobs:
             cp $WS/Re-Kernel/Integrate/rekernel/* $WS/gauguin/drivers/rekernel
             cp $WS/nomount/kernel/src/* $WS/gauguin/fs/nomount
             cd $WS/gauguin/
-            bash $WS/Re-Kernel/Integrate/patches.sh || true
-            # Re-Kernel's binder patch uses TF_UPDATE_TXN, which this 4.19 uapi header lacks
-            if ! grep -q TF_UPDATE_TXN include/uapi/linux/android/binder.h; then
-              sed -i 's|^\tTF_CLEAR_BUF\t= 0x20,.*|&\n\tTF_UPDATE_TXN\t= 0x40,\t/* update the outdated pending async txn */|' include/uapi/linux/android/binder.h
-            fi
-            bash $WS/nomount/kernel/setup.sh || true
+            bash $WS/Re-Kernel/Integrate/patches.sh
+            bash $WS/nomount/kernel/setup.sh
           else
             cd $WS/mt6878
             curl -Lo ds.patch https://raw.githubusercontent.com/ravindu644/Droidspaces-OSS/refs/heads/main/Documentation/resources/kernel-patches/GKI/below-kernel-6.12/001.GKI-below-6.12-fix_sysvipc_kabi_6_7_8.patch
             patch -p1 < ds.patch || true
- 
+
             cd $WS
             git clone https://github.com/maxsteeel/nomount/ -b master --depth=1
             mkdir -p $WS/mt6878/fs/nomount
             cp $WS/nomount/kernel/src/* $WS/mt6878/fs/nomount
             cd $WS/mt6878/
-            bash $WS/nomount/kernel/setup.sh || true
+            bash $WS/nomount/kernel/setup.sh
           fi
- 
+
           if [[ "${{ inputs.t6xmain }}" == "true" ]]; then
-            cd $WS
             git clone https://gitlab.com/simonpunk/susfs4ksu.git -b gki-android14-6.1 --depth=1 susfs
             cd susfs
             cp kernel_patches/50_add_susfs_in_gki-android14-6.1.patch $WS/mt6878
@@ -243,9 +163,10 @@ jobs:
             sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' security/Kconfig
             wget -O- https://github.com/vc-teahouse/Baseband-guard/raw/main/setup.sh | bash
           fi
- 
+
       - name: Build Kernel
         run: |
+          set -o pipefail
           if [[ "${{ inputs.gauguin }}" == "true" ]]; then
             export PATH="$WS/toolchains/clang-r584948/bin:$PATH"
           else
@@ -258,67 +179,40 @@ jobs:
           export CROSS_COMPILE=aarch64-linux-gnu-
           export KBUILD_BUILD_USER="twkp"
           export KBUILD_BUILD_HOST="liuweien339-sys"
- 
+
           if [[ "${{ inputs.gauguin }}" == "true" ]]; then
             cd $WS/gauguin
-            # Fix: "fatal error: './trace.h' / './pll_trace.h' / 'cam_req_mgr_core.h' file not found".
-            # Qualcomm drivers include headers (TRACE_INCLUDE_PATH ".", cam_trace.h -> cam_req_mgr_core.h)
-            # relative to the .c file's own directory. Newer clang no longer resolves those, so make every
-            # kbuild directory search itself for "quoted" includes (-iquote does not affect <...> includes).
-            printf '\nccflags-y += -iquote $(srctree)/$(src)\n' >> scripts/Makefile.lib
-            # Fix: net/core/skmsg.c "implicit declaration of function 'sk_psock_from_strp'".
-            # This 4.19 backport uses the static helper before it is defined, and addon.config enables
-            # CONFIG_BPF_STREAM_PARSER, which compiles that code. Add a forward declaration after the includes.
-            if ! grep -q 'static struct sk_psock \*sk_psock_from_strp(struct strparser \*strp);' net/core/skmsg.c; then
-              last=$(grep -n '^#include' net/core/skmsg.c | tail -1 | cut -d: -f1)
-              sed -i "${last}a #if IS_ENABLED(CONFIG_BPF_STREAM_PARSER)\nstatic struct sk_psock *sk_psock_from_strp(struct strparser *strp);\n#endif" net/core/skmsg.c
+            if [[ "${{ inputs.plain }}" == "true" ]]; then
+              make vendor/lito-perf_defconfig vendor/xiaomi/gauguin.config
+            else
+              make vendor/lito-perf_defconfig vendor/xiaomi/gauguin.config vendor/addon.config
             fi
-            # Newer clang treats `return;` in a non-void function as a hard error (-Wreturn-mismatch).
-            # fs/proc/task_mmu.c show_smap() has one (most likely from a patch), so make it `return 0;`.
-            sed -i '/^static int show_smap(/,/^}/ s/\breturn;/return 0;/' fs/proc/task_mmu.c
-            make vendor/lito-perf_defconfig vendor/xiaomi/gauguin.config vendor/addon.config
-            # addon.config turns on VIRTUALIZATION/KVM, which pulls <linux/kvm_host.h> into
-            # asm-offsets.c and breaks on this tree's mmu_notifier.h (missing enum mmu_notifier_event).
-            # Turn KVM off for gauguin.
-            scripts/config --file .config -d VIRTUALIZATION -d KVM
-            make olddefconfig
           else
             cd $WS/mt6878
             make device_build_defconfig addon.config
           fi
- 
-          # -k: keep going after the first error so a single run lists every broken file
-          make -k -j$(nproc) Image 2>&1 | tee $WS/build.log
-          # `tee` hides make's exit code; fail the step if the build failed
-          test ${PIPESTATUS[0]} -eq 0
- 
-      - name: Upload build log (on failure)
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: build-log
-          path: build.log
-          if-no-files-found: ignore
- 
+
+          make -j$(nproc) Image 2>&1 | tee $WS/build.log
+
       - name: Make AnyKernel3
         run: |
-          ZIP_NAME="BuildSummary"
           git clone https://github.com/liuweien339-sys/AnyKernel3.git ak3
           if [[ "${{ inputs.gauguin }}" == "true" ]]; then
             cp gauguin/arch/arm64/boot/Image ak3/
+            # allow 4.19 and only flash on gauguin
+            sed -i '/ksu_supported || abort/d' ak3/anykernel.sh
+            sed -i 's/^do.devicecheck=0/do.devicecheck=1/; s/^device.name1=$/device.name1=gauguin/; s/^device.name2=$/device.name2=gauguinpro/; s/^device.name3=$/device.name3=gauguininpro/' ak3/anykernel.sh
           else
             cp mt6878/arch/arm64/boot/Image ak3/
           fi
           cp build.log ak3/
-          cd ak3
-          zip -r9 ../"${ZIP_NAME}.zip" * -x .git
- 
+
       - name: Upload Kernel Summary
         uses: actions/upload-artifact@v7
         with:
-          name: BuildSummary
+          name: ${{ inputs.gauguin && (inputs.plain && 'gauguin-plain' || 'gauguin-full') || 'pys110' }}
           path: |
             ak3/*
+            !ak3/.git
           if-no-files-found: error
           compression-level: 7
- 
