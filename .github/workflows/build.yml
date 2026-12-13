@@ -153,11 +153,14 @@ jobs:
           export PATH="$GITHUB_WORKSPACE/toolchains/$CLANG/bin:$PATH"
           configs="vendor/lito-perf_defconfig vendor/xiaomi/gauguin.config"
           if [ "$VARIANT" != stock ]; then configs="$configs vendor/addon.config"; fi
+          echo "-g$(git rev-parse --short=12 HEAD)" > .scmversion  # no -dirty suffix
           make O=out $configs
           # KVM in this source doesn't compile, so turn it off
           scripts/config --file out/.config -d VIRTUALIZATION -d KVM -d CC_WERROR \
             -d ARM64_VA_BITS_48 -e ARM64_VA_BITS_39
+          scripts/config --file out/.config --set-str LOCALVERSION "-SerekKernel"
           make O=out olddefconfig
+          grep -qx 'CONFIG_LOCALVERSION="-SerekKernel"' out/.config
           grep -qx CONFIG_ARM64_VA_BITS=39 out/.config
           if [ "$VARIANT" = full ]; then grep -qx CONFIG_KSU=y out/.config; fi
 
@@ -177,7 +180,7 @@ jobs:
           ### AnyKernel setup
           # global properties
           properties() { '
-          kernel.string=WeienKernel by liuweien339-sys
+          kernel.string=SerekKernel (based on WeienKernel by liuweien339-sys)
           do.devicecheck=1
           do.modules=0
           do.systemless=0
@@ -206,7 +209,7 @@ jobs:
           . tools/ak3-core.sh
 
           ui_print " "
-          ui_print "TheWeienKernelProject"
+          ui_print "SerekKernel"
           ui_print " "
           ui_print "Thanks for Install"
           ui_print " "
@@ -228,7 +231,7 @@ jobs:
       - name: Upload flashable zip
         uses: actions/upload-artifact@v7
         with:
-          name: WeienKernel-gauguin-${{ inputs.variant }}
+          name: SerekKernel-gauguin-${{ inputs.variant }}
           path: ak3/
 
       - name: Upload build log
