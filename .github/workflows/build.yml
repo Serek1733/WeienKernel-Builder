@@ -241,3 +241,17 @@ jobs:
           name: build-log
           path: build.log
           if-no-files-found: ignore
+
+      - name: Pack patched source
+        run: |
+          find kernel \( -name '*.rej' -o -name '*.orig' \) -delete
+          rm -f kernel/susfs.patch kernel/inline.sh
+          tar --exclude=.git --exclude=kernel/out --exclude=kernel/.scmversion \
+            -czf "SerekKernel-gauguin-$VARIANT-source.tar.gz" kernel
+
+      - name: Upload patched source
+        uses: actions/upload-artifact@v7
+        with:
+          name: SerekKernel-source-${{ inputs.variant }}
+          path: SerekKernel-gauguin-${{ inputs.variant }}-source.tar.gz
+          compression-level: 0
