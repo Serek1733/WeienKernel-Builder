@@ -196,6 +196,12 @@ jobs:
         working-directory: kernel
         run: |
           export PATH="$GITHUB_WORKSPACE/toolchains/$CLANG/bin:$PATH"
+          if [ "$VARIANT" = full ] && [ "$ROOT" = kernelsu-next ]; then
+            # KernelSU Next patches fs/, seccomp.h and SELinux while its Makefile is read.
+            # Build one of its files first so this happens before those are compiled.
+            make -n O=out drivers/kernelsu/ > /dev/null
+            grep -q '^int path_umount' fs/namespace.c
+          fi
           make -k -j"$(nproc)" O=out Image 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
 
       - name: Package AnyKernel3
