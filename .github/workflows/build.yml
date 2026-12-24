@@ -8,9 +8,16 @@ on:
         type: choice
         options: [stock, addon, full]
         default: stock
+      root:
+        description: "Root solution for the full build (SUSFS is BakaSU only)"
+        type: choice
+        options: [bakasu, kernelsu-next]
+        default: bakasu
 
 env:
   VARIANT: ${{ inputs.variant }}
+  ROOT: ${{ inputs.root }}
+  KSUN_COMMIT: aff55cb161b41be6668079b32db9b8609c7640fa # KernelSU Next "legacy" branch
   CLANG: clang-r596125
   ARCH: arm64
   SUBARCH: arm64
@@ -52,15 +59,26 @@ jobs:
           "toolchains/$CLANG/bin/clang" --version
 
       - name: Add KernelSU (BakaSU)
-        if: inputs.variant == 'full'
+        if: inputs.variant == 'full' && inputs.root == 'bakasu'
         working-directory: kernel
         run: |
           curl -fLSs https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh | bash
           git -C KernelSU remote get-url origin | grep -q Baka-SU/BakaSU
           sed -i 's/-dirty//g' KernelSU/kernel/Kbuild
 
+      - name: Add KernelSU Next
+        if: inputs.variant == 'full' && inputs.root == 'kernelsu-next'
+        working-directory: kernel
+        run: |
+          curl -fLSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/$KSUN_COMMIT/kernel/setup.sh" | bash -s "$KSUN_COMMIT"
+          # setup.sh silently falls back to another branch if the checkout fails
+          test "$(git -C KernelSU-Next rev-parse HEAD)" = "$KSUN_COMMIT"
+          sed -i 's/-dirty//g' KernelSU-Next/kernel/Kbuild
+          # This kernel already has copy_to_kernel_nofault, so drop KSU's fallback macro
+          sed -i '/^#define copy_to_kernel_nofault(/,+1d' KernelSU-Next/kernel/hook/patch_memory.c
+
       - name: Apply SUSFS patch and hooks
-        if: inputs.variant == 'full'
+        if: inputs.variant == 'full' && inputs.root == 'bakasu'
         working-directory: kernel
         run: |
           base=https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/refs/heads/mainline/Patches
@@ -100,7 +118,8 @@ jobs:
               f.write_text(s.replace(old, new))
 
           import os
-          if os.environ['VARIANT'] == 'full':
+          full = os.environ['VARIANT'] == 'full'
+          if full and os.environ['ROOT'] == 'bakasu':
               inc = '#ifdef CONFIG_KSU_SUSFS\n#include <linux/susfs_def.h>\n#endif\n'
               ext = ('#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n'
                      'extern bool susfs_is_current_ksu_domain(void);\n'
@@ -137,6 +156,7 @@ jobs:
                    'bypass_orig_flow:\n'
                    '#endif\n')
 
+          if full:
               # Re-Kernel's patch needs this flag (0x40 upstream), which this kernel lacks
               edit('include/uapi/linux/android/binder.h', 'enum transaction_flags {\n',
                    'enum transaction_flags {\n\tTF_UPDATE_TXN = 0x40,\n')
@@ -159,10 +179,18 @@ jobs:
           scripts/config --file out/.config -d VIRTUALIZATION -d KVM -d CC_WERROR \
             -d ARM64_VA_BITS_48 -e ARM64_VA_BITS_39
           scripts/config --file out/.config --set-str LOCALVERSION "-SerekKernel"
+          if [ "$VARIANT" = full ] && [ "$ROOT" = kernelsu-next ]; then
+            # Kprobe hooks aren't meant for kernels below 5.10, so patch the syscall table
+            scripts/config --file out/.config -e KSU -d KSU_MANUAL_HOOK \
+              -d KSU_KPROBES_HOOK -e KSU_SYSCALL_TABLE_HOOK
+          fi
           make O=out olddefconfig
           grep -qx 'CONFIG_LOCALVERSION="-SerekKernel"' out/.config
           grep -qx CONFIG_ARM64_VA_BITS=39 out/.config
           if [ "$VARIANT" = full ]; then grep -qx CONFIG_KSU=y out/.config; fi
+          if [ "$VARIANT" = full ] && [ "$ROOT" = kernelsu-next ]; then
+            grep -qx CONFIG_KSU_SYSCALL_TABLE_HOOK=y out/.config
+          fi
 
       - name: Compile
         working-directory: kernel
@@ -231,7 +259,7 @@ jobs:
       - name: Upload flashable zip
         uses: actions/upload-artifact@v7
         with:
-          name: SerekKernel-gauguin-${{ inputs.variant }}
+          name: SerekKernel-gauguin-${{ inputs.variant }}-${{ inputs.root }}
           path: ak3/
 
       - name: Upload build log
@@ -252,6 +280,6 @@ jobs:
       - name: Upload patched source
         uses: actions/upload-artifact@v7
         with:
-          name: SerekKernel-source-${{ inputs.variant }}
+          name: SerekKernel-source-${{ inputs.variant }}-${{ inputs.root }}
           path: SerekKernel-gauguin-${{ inputs.variant }}-source.tar.gz
           compression-level: 0
