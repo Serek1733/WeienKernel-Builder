@@ -202,11 +202,10 @@ jobs:
               edit(binder, 'enum transaction_flags {\n',
                    'enum transaction_flags {\n\tTF_UPDATE_TXN = 0x40,\n')
 
-          if os.environ['TARGET'] == 'weien':
-              # Stock Weien source calls this function before declaring it
-              edit('net/core/skmsg.c', 'static void sk_psock_strp_read(struct strparser *strp, struct sk_buff *skb)\n',
-                   'static struct sk_psock *sk_psock_from_strp(struct strparser *strp);\n\n'
-                   'static void sk_psock_strp_read(struct strparser *strp, struct sk_buff *skb)\n')
+          # Both sources call this function before declaring it
+          edit('net/core/skmsg.c', 'static void sk_psock_strp_read(struct strparser *strp, struct sk_buff *skb)\n',
+               'static struct sk_psock *sk_psock_from_strp(struct strparser *strp);\n\n'
+               'static void sk_psock_strp_read(struct strparser *strp, struct sk_buff *skb)\n')
           PY
 
       - name: Configure
