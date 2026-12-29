@@ -238,9 +238,7 @@ jobs:
             configs="vendor/lito-perf_defconfig vendor/xiaomi/gauguin.config"
             if [ "$VARIANT" != stock ]; then configs="$configs vendor/addon.config"; fi
             make O=out $configs
-            # KVM in this source doesn't compile, so turn it off
-            scripts/config --file out/.config -d VIRTUALIZATION -d KVM \
-              -d ARM64_VA_BITS_48 -e ARM64_VA_BITS_39
+            scripts/config --file out/.config -d ARM64_VA_BITS_48 -e ARM64_VA_BITS_39
           else
             mkdir -p out
             cp "$GITHUB_WORKSPACE/los.config" out/.config
@@ -252,7 +250,8 @@ jobs:
               scripts/kconfig/merge_config.sh -m -O out out/.config "$GITHUB_WORKSPACE/addon.config"
             fi
           fi
-          scripts/config --file out/.config -d CC_WERROR
+          # KVM doesn't compile in either source (addon.config turns it on), so turn it off
+          scripts/config --file out/.config -d VIRTUALIZATION -d KVM -d CC_WERROR
           scripts/config --file out/.config --set-str LOCALVERSION "-SerekKernel"
           if [ "$VARIANT" = full ] && [ "$ROOT" = kernelsu-next ]; then
             # Kprobe hooks aren't meant for kernels below 5.10, so patch the syscall table
