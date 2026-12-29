@@ -1,24 +1,35 @@
-name: Build WeienKernel (gauguin)
+name: Build SerekKernel (gauguin)
 
 on:
   workflow_dispatch:
     inputs:
+      target:
+        description: "Which ROM the kernel is for"
+        type: choice
+        options: [weien, lineage-23.2]
+        default: lineage-23.2
       variant:
-        description: "stock = plain kernel, addon = extra config only, full = everything"
+        description: "stock = plain kernel, addon = WeienKernel extra config only, full = everything"
         type: choice
         options: [stock, addon, full]
-        default: stock
+        default: full
       root:
         description: "Root solution for the full build (SUSFS is BakaSU only)"
         type: choice
         options: [bakasu, kernelsu-next]
         default: bakasu
+      rom_url:
+        description: "lineage-23.2 only: the ROM zip installed on the phone"
+        type: string
+        default: "https://download.lineage.microg.org/gauguin/lineage-23.2-20260910-microG-gauguin.zip"
 
 env:
+  TARGET: ${{ inputs.target }}
   VARIANT: ${{ inputs.variant }}
   ROOT: ${{ inputs.root }}
+  ROM_URL: ${{ inputs.rom_url }}
   KSUN_COMMIT: aff55cb161b41be6668079b32db9b8609c7640fa # KernelSU Next "legacy" branch
-  CLANG: clang-r596125
+  CLANG: ${{ inputs.target == 'lineage-23.2' && 'clang-r416183b' || 'clang-r596125' }}
   ARCH: arm64
   SUBARCH: arm64
   LLVM: "1"
@@ -37,10 +48,50 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libssl-dev libelf-dev libdw-dev build-essential \
-            dwarves gcc-aarch64-linux-gnu linux-tools-common bc bison flex cpio
+            dwarves gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi linux-tools-common \
+            bc bison flex cpio unzip lz4
 
-      - name: Clone kernel source
+      - name: Clone WeienKernel source
+        if: inputs.target == 'weien'
         run: git clone --depth=1 https://github.com/TheWeienKernelProject/android_WeienKernel_xiaomi_gauguin kernel
+
+      - name: Clone LineageOS kernel source
+        if: inputs.target == 'lineage-23.2'
+        run: |
+          git clone --filter=blob:none --single-branch -b lineage-23.2 \
+            https://github.com/LineageOS/android_kernel_xiaomi_gauguin kernel
+
+      - name: Take config and commit from the ROM
+        if: inputs.target == 'lineage-23.2'
+        run: |
+          curl -fL --retry 5 -o rom.zip "$ROM_URL"
+          if ! unzip -o rom.zip boot.img; then
+            echo "::error::No boot.img in the ROM zip"
+            unzip -l rom.zip
+            exit 1
+          fi
+          rm rom.zip
+
+          # The stock kernel carries its own .config, so we build with exactly that
+          if ! kernel/scripts/extract-ikconfig boot.img > los.config; then
+            echo "::error::No embedded config in boot.img"
+            ls kernel/arch/arm64/configs kernel/arch/arm64/configs/vendor
+            exit 1
+          fi
+
+          # Build the same source commit as the ROM, if the version string shows it
+          version=$(grep -a -o -m1 'Linux version 4\.19\.[^ ]*' boot.img || true)
+          hash=$(echo "$version" | grep -o -m1 -E 'g[0-9a-f]{12}' | head -n1 | cut -c2- || true)
+          echo "ROM kernel: ${version:-version string not readable}"
+          if [ -n "$hash" ] && git -C kernel cat-file -e "$hash^{commit}"; then
+            git -C kernel checkout -q "$hash"
+          else
+            echo "::warning::ROM commit not found, building the newest lineage-23.2 source"
+          fi
+          rm boot.img
+
+          echo "CROSS_COMPILE_ARM32=arm-linux-gnueabi-" >> "$GITHUB_ENV"
+          echo "CROSS_COMPILE_COMPAT=arm-linux-gnueabi-" >> "$GITHUB_ENV"
 
       - name: Cache toolchain
         id: clang
@@ -52,10 +103,17 @@ jobs:
       - name: Download toolchain
         if: steps.clang.outputs.cache-hit != 'true'
         run: |
-          curl -fL --retry 5 -o "$CLANG.tar.gz" \
-            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/9b144befdfd93b90e02c663504fb9f4b95f9faf8/$CLANG.tar.gz"
-          mkdir -p "toolchains/$CLANG"
-          tar -xf "$CLANG.tar.gz" -C "toolchains/$CLANG"
+          if [ "$TARGET" = lineage-23.2 ]; then
+            git clone --depth=1 -b lineage-20.0 \
+              https://github.com/LineageOS/android_prebuilts_clang_kernel_linux-x86_clang-r416183b \
+              "toolchains/$CLANG"
+            rm -rf "toolchains/$CLANG/.git"
+          else
+            curl -fL --retry 5 -o "$CLANG.tar.gz" \
+              "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/9b144befdfd93b90e02c663504fb9f4b95f9faf8/$CLANG.tar.gz"
+            mkdir -p "toolchains/$CLANG"
+            tar -xf "$CLANG.tar.gz" -C "toolchains/$CLANG"
+          fi
           "toolchains/$CLANG/bin/clang" --version
 
       - name: Add KernelSU (BakaSU)
@@ -74,8 +132,10 @@ jobs:
           # setup.sh silently falls back to another branch if the checkout fails
           test "$(git -C KernelSU-Next rev-parse HEAD)" = "$KSUN_COMMIT"
           sed -i 's/-dirty//g' KernelSU-Next/kernel/Kbuild
-          # This kernel already has copy_to_kernel_nofault, so drop KSU's fallback macro
-          sed -i '/^#define copy_to_kernel_nofault(/,+1d' KernelSU-Next/kernel/hook/patch_memory.c
+          # Drop KSU's fallback macro if the kernel already has copy_to_kernel_nofault
+          if [ "$TARGET" = weien ] || grep -q copy_to_kernel_nofault include/linux/uaccess.h; then
+            sed -i '/^#define copy_to_kernel_nofault(/,+1d' KernelSU-Next/kernel/hook/patch_memory.c
+          fi
 
       - name: Apply SUSFS patch and hooks
         if: inputs.variant == 'full' && inputs.root == 'bakasu'
@@ -91,6 +151,7 @@ jobs:
           want="./fs/namespace.c.rej ./fs/proc/task_mmu.c.rej ./fs/super.c.rej "
           if [ "$got" != "$want" ]; then
             echo "::error::Unexpected rejected files: $got"
+            find . -name '*.rej' -exec cat {} +
             exit 1
           fi
 
@@ -109,7 +170,7 @@ jobs:
         working-directory: kernel
         run: |
           python3 - <<'PY'
-          import pathlib
+          import os, pathlib
 
           def edit(path, old, new):
               f = pathlib.Path(path)
@@ -117,7 +178,6 @@ jobs:
               assert s.count(old) == 1, f"{path}: expected one match for {old!r}, got {s.count(old)}"
               f.write_text(s.replace(old, new))
 
-          import os
           full = os.environ['VARIANT'] == 'full'
           if full and os.environ['ROOT'] == 'bakasu':
               inc = '#ifdef CONFIG_KSU_SUSFS\n#include <linux/susfs_def.h>\n#endif\n'
@@ -156,28 +216,43 @@ jobs:
                    'bypass_orig_flow:\n'
                    '#endif\n')
 
-          if full:
-              # Re-Kernel's patch needs this flag (0x40 upstream), which this kernel lacks
-              edit('include/uapi/linux/android/binder.h', 'enum transaction_flags {\n',
+          binder = 'include/uapi/linux/android/binder.h'
+          if full and 'TF_UPDATE_TXN' not in pathlib.Path(binder).read_text():
+              # Re-Kernel's patch needs this flag (0x40 upstream)
+              edit(binder, 'enum transaction_flags {\n',
                    'enum transaction_flags {\n\tTF_UPDATE_TXN = 0x40,\n')
 
-          # Stock source calls this function before declaring it
-          edit('net/core/skmsg.c', 'static void sk_psock_strp_read(struct strparser *strp, struct sk_buff *skb)\n',
-               'static struct sk_psock *sk_psock_from_strp(struct strparser *strp);\n\n'
-               'static void sk_psock_strp_read(struct strparser *strp, struct sk_buff *skb)\n')
+          if os.environ['TARGET'] == 'weien':
+              # Stock Weien source calls this function before declaring it
+              edit('net/core/skmsg.c', 'static void sk_psock_strp_read(struct strparser *strp, struct sk_buff *skb)\n',
+                   'static struct sk_psock *sk_psock_from_strp(struct strparser *strp);\n\n'
+                   'static void sk_psock_strp_read(struct strparser *strp, struct sk_buff *skb)\n')
           PY
 
       - name: Configure
         working-directory: kernel
         run: |
           export PATH="$GITHUB_WORKSPACE/toolchains/$CLANG/bin:$PATH"
-          configs="vendor/lito-perf_defconfig vendor/xiaomi/gauguin.config"
-          if [ "$VARIANT" != stock ]; then configs="$configs vendor/addon.config"; fi
           echo "-g$(git rev-parse --short=12 HEAD)" > .scmversion  # no -dirty suffix
-          make O=out $configs
-          # KVM in this source doesn't compile, so turn it off
-          scripts/config --file out/.config -d VIRTUALIZATION -d KVM -d CC_WERROR \
-            -d ARM64_VA_BITS_48 -e ARM64_VA_BITS_39
+          if [ "$TARGET" = weien ]; then
+            configs="vendor/lito-perf_defconfig vendor/xiaomi/gauguin.config"
+            if [ "$VARIANT" != stock ]; then configs="$configs vendor/addon.config"; fi
+            make O=out $configs
+            # KVM in this source doesn't compile, so turn it off
+            scripts/config --file out/.config -d VIRTUALIZATION -d KVM \
+              -d ARM64_VA_BITS_48 -e ARM64_VA_BITS_39
+          else
+            mkdir -p out
+            cp "$GITHUB_WORKSPACE/los.config" out/.config
+            scripts/config --file out/.config --set-val FRAME_WARN 0
+            if [ "$VARIANT" != stock ]; then
+              # Add WeienKernel's extra features (DroidSpaces etc.) on top of the ROM's config
+              git clone --depth=1 https://github.com/TheWeienKernelProject/android_WeienKernel_xiaomi_gauguin "$RUNNER_TEMP/weien"
+              cp "$RUNNER_TEMP/weien/arch/arm64/configs/vendor/addon.config" "$GITHUB_WORKSPACE/addon.config"
+              scripts/kconfig/merge_config.sh -m -O out out/.config "$GITHUB_WORKSPACE/addon.config"
+            fi
+          fi
+          scripts/config --file out/.config -d CC_WERROR
           scripts/config --file out/.config --set-str LOCALVERSION "-SerekKernel"
           if [ "$VARIANT" = full ] && [ "$ROOT" = kernelsu-next ]; then
             # Kprobe hooks aren't meant for kernels below 5.10, so patch the syscall table
@@ -185,8 +260,21 @@ jobs:
               -d KSU_KPROBES_HOOK -e KSU_SYSCALL_TABLE_HOOK
           fi
           make O=out olddefconfig
+          if [ "$TARGET" = lineage-23.2 ] && [ "$VARIANT" != stock ]; then
+            # olddefconfig silently drops options this source doesn't support, so list them
+            { grep -E '^(CONFIG_[A-Za-z0-9_]+=|# CONFIG_[A-Za-z0-9_]+ is not set)' "$GITHUB_WORKSPACE/addon.config" || true; } |
+              { grep -v CONFIG_LOCALVERSION || true; } |
+              while read -r line; do
+                if [[ $line == *=n ]]; then name=${line%=n}; line="# $name is not set"; fi
+                grep -qxF -- "$line" out/.config || echo "$line"
+              done > "$GITHUB_WORKSPACE/missing-options.txt"
+            if [ -s "$GITHUB_WORKSPACE/missing-options.txt" ]; then
+              echo "::warning::Some WeienKernel options did not apply, see the missing-options artifact"
+              cat "$GITHUB_WORKSPACE/missing-options.txt"
+            fi
+          fi
           grep -qx 'CONFIG_LOCALVERSION="-SerekKernel"' out/.config
-          grep -qx CONFIG_ARM64_VA_BITS=39 out/.config
+          if [ "$TARGET" = weien ]; then grep -qx CONFIG_ARM64_VA_BITS=39 out/.config; fi
           if [ "$VARIANT" = full ]; then grep -qx CONFIG_KSU=y out/.config; fi
           if [ "$VARIANT" = full ] && [ "$ROOT" = kernelsu-next ]; then
             grep -qx CONFIG_KSU_SYSCALL_TABLE_HOOK=y out/.config
@@ -258,6 +346,9 @@ jobs:
           fi
           ## end boot install
           AK
+          if [ "$TARGET" = lineage-23.2 ]; then
+            sed -i 's/^kernel.string=.*/kernel.string=SerekKernel for LineageOS 23.2/' ak3/anykernel.sh
+          fi
           cp kernel/out/arch/arm64/boot/Image ak3/
           rm -rf ak3/.git ak3/.github ak3/README.md
           find ak3 -name '*placeholder' -delete
@@ -265,7 +356,7 @@ jobs:
       - name: Upload flashable zip
         uses: actions/upload-artifact@v7
         with:
-          name: SerekKernel-gauguin-${{ inputs.variant }}-${{ inputs.root }}
+          name: SerekKernel-gauguin-${{ inputs.target }}-${{ inputs.variant }}-${{ inputs.root }}
           path: ak3/
 
       - name: Upload build log
@@ -276,16 +367,24 @@ jobs:
           path: build.log
           if-no-files-found: ignore
 
+      - name: Upload missing options
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: missing-options
+          path: missing-options.txt
+          if-no-files-found: ignore
+
       - name: Pack patched source
         run: |
           find kernel \( -name '*.rej' -o -name '*.orig' \) -delete
           rm -f kernel/susfs.patch kernel/inline.sh
           tar --exclude=.git --exclude=kernel/out --exclude=kernel/.scmversion \
-            -czf "SerekKernel-gauguin-$VARIANT-source.tar.gz" kernel
+            -czf "SerekKernel-gauguin-$TARGET-$VARIANT-source.tar.gz" kernel
 
       - name: Upload patched source
         uses: actions/upload-artifact@v7
         with:
-          name: SerekKernel-source-${{ inputs.variant }}-${{ inputs.root }}
-          path: SerekKernel-gauguin-${{ inputs.variant }}-source.tar.gz
+          name: SerekKernel-source-${{ inputs.target }}-${{ inputs.variant }}-${{ inputs.root }}
+          path: SerekKernel-gauguin-${{ inputs.target }}-${{ inputs.variant }}-source.tar.gz
           compression-level: 0
