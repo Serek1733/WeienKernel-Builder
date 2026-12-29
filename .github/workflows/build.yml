@@ -9,15 +9,10 @@ on:
         options: [weien, lineage-23.2]
         default: lineage-23.2
       variant:
-        description: "stock = plain kernel, addon = WeienKernel extra config only, full = everything"
+        description: "stock = plain kernel, addon = WeienKernel extra config only, full = everything, including BakaSU and SUSFS"
         type: choice
         options: [stock, addon, full]
         default: full
-      root:
-        description: "Root solution for the full build (SUSFS is BakaSU only)"
-        type: choice
-        options: [bakasu, kernelsu-next]
-        default: bakasu
       rom_url:
         description: "lineage-23.2 only: the ROM zip installed on the phone"
         type: string
@@ -26,9 +21,7 @@ on:
 env:
   TARGET: ${{ inputs.target }}
   VARIANT: ${{ inputs.variant }}
-  ROOT: ${{ inputs.root }}
   ROM_URL: ${{ inputs.rom_url }}
-  KSUN_COMMIT: aff55cb161b41be6668079b32db9b8609c7640fa # KernelSU Next "legacy" branch
   CLANG: ${{ inputs.target == 'lineage-23.2' && 'clang-r416183b' || 'clang-r596125' }}
   ARCH: arm64
   SUBARCH: arm64
@@ -117,28 +110,15 @@ jobs:
           "toolchains/$CLANG/bin/clang" --version
 
       - name: Add KernelSU (BakaSU)
-        if: inputs.variant == 'full' && inputs.root == 'bakasu'
+        if: inputs.variant == 'full'
         working-directory: kernel
         run: |
           curl -fLSs https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh | bash
           git -C KernelSU remote get-url origin | grep -q Baka-SU/BakaSU
           sed -i 's/-dirty//g' KernelSU/kernel/Kbuild
 
-      - name: Add KernelSU Next
-        if: inputs.variant == 'full' && inputs.root == 'kernelsu-next'
-        working-directory: kernel
-        run: |
-          curl -fLSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/$KSUN_COMMIT/kernel/setup.sh" | bash -s "$KSUN_COMMIT"
-          # setup.sh silently falls back to another branch if the checkout fails
-          test "$(git -C KernelSU-Next rev-parse HEAD)" = "$KSUN_COMMIT"
-          sed -i 's/-dirty//g' KernelSU-Next/kernel/Kbuild
-          # Drop KSU's fallback macro if the kernel already has copy_to_kernel_nofault
-          if [ "$TARGET" = weien ] || grep -q copy_to_kernel_nofault include/linux/uaccess.h; then
-            sed -i '/^#define copy_to_kernel_nofault(/,+1d' KernelSU-Next/kernel/hook/patch_memory.c
-          fi
-
       - name: Apply SUSFS patch and hooks
-        if: inputs.variant == 'full' && inputs.root == 'bakasu'
+        if: inputs.variant == 'full'
         working-directory: kernel
         run: |
           base=https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/refs/heads/mainline/Patches
@@ -179,7 +159,7 @@ jobs:
               f.write_text(s.replace(old, new))
 
           full = os.environ['VARIANT'] == 'full'
-          if full and os.environ['ROOT'] == 'bakasu':
+          if full:
               inc = '#ifdef CONFIG_KSU_SUSFS\n#include <linux/susfs_def.h>\n#endif\n'
               ext = ('#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n'
                      'extern bool susfs_is_current_ksu_domain(void);\n'
@@ -253,11 +233,6 @@ jobs:
           # KVM doesn't compile in either source (addon.config turns it on), so turn it off
           scripts/config --file out/.config -d VIRTUALIZATION -d KVM -d CC_WERROR
           scripts/config --file out/.config --set-str LOCALVERSION "-SerekKernel"
-          if [ "$VARIANT" = full ] && [ "$ROOT" = kernelsu-next ]; then
-            # Kprobe hooks aren't meant for kernels below 5.10, so patch the syscall table
-            scripts/config --file out/.config -e KSU -d KSU_MANUAL_HOOK \
-              -d KSU_KPROBES_HOOK -e KSU_SYSCALL_TABLE_HOOK
-          fi
           make O=out olddefconfig
           if [ "$TARGET" = lineage-23.2 ] && [ "$VARIANT" != stock ]; then
             # olddefconfig silently drops options this source doesn't support, so list them
@@ -275,20 +250,11 @@ jobs:
           grep -qx 'CONFIG_LOCALVERSION="-SerekKernel"' out/.config
           if [ "$TARGET" = weien ]; then grep -qx CONFIG_ARM64_VA_BITS=39 out/.config; fi
           if [ "$VARIANT" = full ]; then grep -qx CONFIG_KSU=y out/.config; fi
-          if [ "$VARIANT" = full ] && [ "$ROOT" = kernelsu-next ]; then
-            grep -qx CONFIG_KSU_SYSCALL_TABLE_HOOK=y out/.config
-          fi
 
       - name: Compile
         working-directory: kernel
         run: |
           export PATH="$GITHUB_WORKSPACE/toolchains/$CLANG/bin:$PATH"
-          if [ "$VARIANT" = full ] && [ "$ROOT" = kernelsu-next ]; then
-            # KernelSU Next patches fs/, seccomp.h and SELinux while its Makefile is read.
-            # Build one of its files first so this happens before those are compiled.
-            make -n O=out drivers/kernelsu/ > /dev/null
-            grep -q '^int path_umount' fs/namespace.c
-          fi
           make -k -j"$(nproc)" O=out Image 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
 
       - name: Package AnyKernel3
@@ -355,7 +321,7 @@ jobs:
       - name: Upload flashable zip
         uses: actions/upload-artifact@v7
         with:
-          name: SerekKernel-gauguin-${{ inputs.target }}-${{ inputs.variant }}-${{ inputs.root }}
+          name: SerekKernel-gauguin-${{ inputs.target }}-${{ inputs.variant }}
           path: ak3/
 
       - name: Upload build log
@@ -384,6 +350,6 @@ jobs:
       - name: Upload patched source
         uses: actions/upload-artifact@v7
         with:
-          name: SerekKernel-source-${{ inputs.target }}-${{ inputs.variant }}-${{ inputs.root }}
+          name: SerekKernel-source-${{ inputs.target }}-${{ inputs.variant }}
           path: SerekKernel-gauguin-${{ inputs.target }}-${{ inputs.variant }}-source.tar.gz
           compression-level: 0
